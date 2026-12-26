@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Taxi Jobs">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>Taxi Jobs</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--fg:#111;--mute:#666;--accent:#0a5cd8}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#fff;--mute:#aaa}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:18px -apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+h1{margin:0 0 4px;font-size:30px}
+p{color:var(--mute);margin:0 0 16px}
+button{font:inherit;font-weight:600;border:0;border-radius:14px;padding:16px;width:100%;background:var(--card);color:var(--accent);margin-bottom:10px}
+button.main{background:var(--accent);color:#fff;font-size:21px}
+button.danger{color:#d70015}
+.job{display:flex;justify-content:space-between;gap:12px;text-align:left;color:var(--fg);font-weight:400}
+.job small{display:block;color:var(--mute)}
+.job b{white-space:nowrap}
+label{display:block;font-weight:600;margin-bottom:12px}
+input{display:block;width:100%;min-width:0;min-height:52px;margin-top:4px;font:inherit;padding:12px;border:1px solid #8886;border-radius:12px;background:var(--card);color:var(--fg);-webkit-appearance:none;appearance:none}
+.sug{margin:-6px 0 12px}
+.sug button{text-align:left;font-weight:400;color:var(--fg);padding:12px;margin-bottom:4px}
+.credit{font-size:13px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="home">
+  <h1>Taxi Jobs</h1>
+  <p id="total"></p>
+  <button class="main" id="add">+ Add job</button>
+  <button id="export">Send to Numbers / Excel</button>
+  <div id="list"></div>
+  <button id="restore">Restore from a saved copy</button>
+  <input type="file" id="file" accept=".xlsx" hidden>
+</main>
+<form id="form" hidden>
+  <h1 id="heading"></h1>
+  <label>Job number<input id="num" required></label>
+  <label>Date<input id="date" type="date" required></label>
+  <label>From (optional)<input id="from" autocapitalize="words" autocomplete="off" placeholder="Start typing an address"></label>
+  <div class="sug" id="fromSug"></div>
+  <label>To (optional)<input id="to" autocapitalize="words" autocomplete="off" placeholder="Start typing an address"></label>
+  <div class="sug" id="toSug"></div>
+  <p class="credit">Address search: © OpenStreetMap contributors, Photon, postcodes.io</p>
+  <label>Price (£)<input id="price" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+  <button class="main">Save job</button>
+  <button type="button" id="cancel">Cancel</button>
+  <button type="button" class="danger" id="del">Delete job</button>
+</form>
+<script src="xlsx.js"></script>
+<script src="address.js"></script>
+<script>
+const KEY='taxiJobs', $=id=>document.getElementById(id);
+let jobs=[], editing=null;
+try{jobs=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+function save(next){
+  try{localStorage.setItem(KEY,JSON.stringify(next));jobs=next;return true}
+  catch(e){alert('Could not save. Check the phone has free space and Private Browsing is off.');return false}
+}
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const uk=s=>s.split('-').reverse().join('/');
+const money=n=>'£'+Number(n).toFixed(2);
+const sorted=()=>[...jobs].sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+function render(){
+  const t=today(), sum=jobs.filter(j=>j.date===t).reduce((s,j)=>s+j.price,0);
+  $('total').textContent='Today: '+money(sum)+' · '+jobs.length+' job'+(jobs.length===1?'':'s')+' saved';
+  $('list').replaceChildren(...sorted().map(j=>{
+    const b=document.createElement('button');b.className='job';
+    const left=document.createElement('span'), route=document.createElement('span'), meta=document.createElement('small'), price=document.createElement('b');
+    route.textContent=j.from||j.to?(j.from||'?')+' → '+(j.to||'?'):'No address'; meta.textContent=uk(j.date)+' · Job '+j.num; price.textContent=money(j.price);
+    left.append(route,meta); b.append(left,price); b.onclick=()=>open(j); return b;
+  }));
+}
+function open(j){
+  editing=j;
+  const last=jobs[jobs.length-1];
+  $('heading').textContent=j?'Edit job':'New job';
+  $('num').value=j?j.num:(last&&/^\d+$/.test(last.num)?String(+last.num+1):'');
+  $('date').value=j?j.date:today();
+  $('from').value=j?j.from:''; $('to').value=j?j.to:''; $('price').value=j?j.price:'';
+  clearSuggestions(); $('del').hidden=!j; $('home').hidden=true; $('form').hidden=false; scrollTo(0,0);
+}
+function close(){$('form').hidden=true;$('home').hidden=false;render()}
+$('add').onclick=()=>open(null);
+$('cancel').onclick=close;
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const job={id:editing?editing.id:Date.now(),num:$('num').value.trim(),date:$('date').value,from:$('from').value.trim(),to:$('to').value.trim(),price:Math.round($('price').value*100)/100};
+  if(save(editing?jobs.map(j=>j.id===editing.id?job:j):[...jobs,job]))close();
+};
+$('del').onclick=()=>{if(confirm('Delete this job?')&&save(jobs.filter(j=>j.id!==editing.id)))close()};
+$('export').onclick=async()=>{
+  if(!jobs.length)return alert('Add a job first.');
+  const file=new File([makeXlsx(sorted().reverse())],'Taxi jobs '+today()+'.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+};
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const f=$('file').files[0];if(!f)return;
+  try{
+    const found=readXlsx(new Uint8Array(await f.arrayBuffer()));
+    if(confirm('Replace the '+jobs.length+' job(s) in the app with the '+found.length+' in this file?')&&save(found))render();
+  }catch(e){alert('That file cannot be restored. Pick a file this app made, not one re-saved by Numbers or Excel.')}
+  $('file').value='';
+};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+suggest($('from'),$('fromSug'),()=>jobs);
+suggest($('to'),$('toSug'),()=>jobs);
+render();
+</script>
+</body>
+</html>
